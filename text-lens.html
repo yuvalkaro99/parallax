@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Chromatic Lens — Live Text</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.4/p5.min.js"></script>
+  <style>
+    body {
+      margin: 0;
+      background: #000;
+      font-family: -apple-system, "Helvetica Neue", Arial, sans-serif;
+      color: #fff;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 14px;
+      padding: 24px 0;
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: center;
+      justify-content: center;
+      max-width: 850px;
+    }
+    .controls input[type="text"] {
+      flex: 1 1 320px;
+      min-width: 240px;
+      background: #111;
+      border: 1px solid #333;
+      color: #fff;
+      padding: 10px 14px;
+      font-size: 16px;
+      border-radius: 8px;
+      direction: ltr;
+      text-align: center;
+    }
+    .controls label {
+      font-size: 13px;
+      color: #aaa;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    canvas { border-radius: 8px; }
+  </style>
+</head>
+<body>
+  <div class="controls">
+    <input id="textInput" type="text" value="PARALLAX" />
+    <label>Size <input id="sizeInput" type="range" min="40" max="320" value="180" /></label>
+    <label>Lens <input id="lensInput" type="range" min="60" max="400" value="210" /></label>
+    <label>Shift <input id="shiftInput" type="range" min="0" max="40" value="12" /></label>
+  </div>
+
+  <script>
+    // ===== משתנים גלובליים =====
+    let bgGraphics;        // באפר גרפי שבו נשמור את הטקסט הסטטי (במקום התמונה)
+    let lensRadius = 210;  // רדיוס עדשת העיוות הכרומטי
+    let maxShift = 12;     // עוצמת ההסטה הכרומטית המקסימלית במרכז העכבר
+
+    let currentText = "PARALLAX";
+    let textSizePx = 180;
+    let needsRedraw = true; // דגל: מתי לצייר מחדש את הטקסט אל הבאפר
+
+    function setup() {
+      const c = createCanvas(850, 600);
+
+      // קיבוע צפיפות הפיקסלים ל-1 לביצועים אחידים במניפולציית פיקסלים
+      pixelDensity(1);
+
+      // יצירת באפר גרפיקה באותו גודל של הקנבס
+      bgGraphics = createGraphics(width, height);
+      bgGraphics.pixelDensity(1);
+
+      renderTextBuffer(); // ציור הטקסט לבאפר פעם ראשונה
+
+      // ===== חיבור פקדי הקלט =====
+      const textInput = document.getElementById('textInput');
+      textInput.addEventListener('input', e => {
+        currentText = e.target.value;
+        needsRedraw = true;
+      });
+      document.getElementById('sizeInput').addEventListener('input', e => {
+        textSizePx = +e.target.value;
+        needsRedraw = true;
+      });
+      document.getElementById('lensInput').addEventListener('input', e => {
+        lensRadius = +e.target.value;
+      });
+      document.getElementById('shiftInput').addEventListener('input', e => {
+        maxShift = +e.target.value;
+      });
+    }
+
+    // ציור הטקסט אל הבאפר הסטטי + טעינת הפיקסלים שלו לזיכרון
+    function renderTextBuffer() {
+      bgGraphics.clear();
+      bgGraphics.background(0);              // רקע שחור (אפשר לשנות)
+      bgGraphics.fill(255);                  // טקסט לבן
+      bgGraphics.noStroke();
+      bgGraphics.textAlign(CENTER, CENTER);
+      bgGraphics.textStyle(BOLD);
+      bgGraphics.textSize(textSizePx);
+      bgGraphics.text(currentText, width / 2, height / 2);
+
+      // טעינת מערך הפיקסלים של הבאפר פעם אחת לאחר כל שינוי בטקסט
+      bgGraphics.loadPixels();
+    }
+
+    function draw() {
+      // אם הטקסט/גודל השתנו — נצייר מחדש את הבאפר ונטען פיקסלים מחדש
+      if (needsRedraw) {
+        renderTextBuffer();
+        needsRedraw = false;
+      }
+
+      // 1. ציור הטקסט הסטטי על הקנבס הראשי
+      image(bgGraphics, 0, 0);
+
+      // 2. טעינת הפיקסלים של הקנבס לעריכה ישירה
+      loadPixels();
+      let bgPixels = bgGraphics.pixels;
+
+      // ריבוע חוסם סביב העכבר כדי למנוע לולאות מיותרות על כל המסך
+      let startX = Math.max(0, Math.floor(mouseX - lensRadius));
+      let endX = Math.min(width - 1, Math.ceil(mouseX + lensRadius));
+      let startY = Math.max(0, Math.floor(mouseY - lensRadius));
+      let endY = Math.min(height - 1, Math.ceil(mouseY + lensRadius));
+
+      for (let y = startY; y <= endY; y++) {
+        for (let x = startX; x <= endX; x++) {
+          let dx = x - mouseX;
+          let dy = y - mouseY;
+          let dSq = dx * dx + dy * dy;
+
+          // האם הפיקסל בתוך רדיוס העדשה המעגלית
+          if (dSq < lensRadius * lensRadius) {
+            let d = Math.sqrt(dSq);
+
+            // פקטור דעיכה: 1 במרכז (העכבר) ודועך חלק ל-0 בקצה
+            let f = 1 - (d / lensRadius);
+
+            let shiftX = maxShift * f;
+            let shiftY = maxShift * f;
+
+            // ערוץ אדום — מוסט בכיוון אחד
+            let rx = Math.max(0, Math.min(width - 1, Math.round(x - shiftX)));
+            let ry = Math.max(0, Math.min(height - 1, Math.round(y - shiftY)));
+
+            // ערוץ כחול — מוסט בכיוון הנגדי
+            let bx = Math.max(0, Math.min(width - 1, Math.round(x + shiftX)));
+            let by = Math.max(0, Math.min(height - 1, Math.round(y + shiftY)));
+
+            // ערוץ ירוק — נשאר במרכז (כדי ליצור את הפיצול הכרומטי)
+            let rIndex = (ry * width + rx) * 4;
+            let gIndex = (y  * width + x ) * 4;
+            let bIndex = (by * width + bx) * 4;
+
+            let destIndex = (y * width + x) * 4;
+            pixels[destIndex]     = bgPixels[rIndex];     // R מוסט
+            pixels[destIndex + 1] = bgPixels[gIndex + 1]; // G מקורי
+            pixels[destIndex + 2] = bgPixels[bIndex + 2]; // B מוסט
+            pixels[destIndex + 3] = 255;
+          }
+        }
+      }
+
+      updatePixels();
+
+      // 3. אפקט השתקפות/אור קל על זכוכית העדשה
+      drawLensBorder();
+    }
+
+    function drawLensBorder() {
+      push();
+      noStroke();
+      fill(255, 255, 255, 15);
+      arc(mouseX, mouseY, lensRadius * 2, lensRadius * 2,
+          -HALF_PI - QUARTER_PI, -QUARTER_PI);
+      pop();
+    }
+  </script>
+</body>
+</html>
